@@ -331,13 +331,13 @@ export interface DurabilityConfig {
 // ─── Agent Config (internal, passed to the harness at runtime) ──────────────
 
 export interface AgentConfig {
-	/** Discovered at runtime from AGENTS.md + .agents/skills/ in the session's cwd. */
+	/** Discovered at runtime from AGENTS.md + workspace skill roots in the session's cwd. */
 	systemPrompt: string;
 	/** Agent instructions prepended ahead of discovered workspace context. */
 	instructions?: string;
 	/** Agent-definition skills merged into each discovered skill catalog. */
 	definitionSkills?: Skill[];
-	/** Discovered at runtime from .agents/skills/ in the session's cwd. */
+	/** Discovered at runtime from the workspace skill roots (.action/skills/, .agents/skills/) in the session's cwd. */
 	skills: Record<string, Skill>;
 	subagents?: Record<string, AgentProfile>;
 	actions?: ActionDefinition[];
