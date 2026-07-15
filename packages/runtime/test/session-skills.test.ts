@@ -121,6 +121,100 @@ describe('session.skill()', () => {
 		expect(result.text).toBe('Workspace review complete.');
 	});
 
+	it('activates a workspace skill discovered from the attached .action/skills root', async () => {
+		const provider = createProvider();
+		let modelToolResult: unknown;
+		provider.setResponses([
+			() =>
+				fauxAssistantMessage(fauxToolCall('activate_skill', { name: 'review' }), {
+					stopReason: 'toolUse',
+				}),
+			(context) => {
+				modelToolResult = context.messages.at(-1);
+				return fauxAssistantMessage('Attached skill loaded.');
+			},
+		]);
+		const ctx = createFlueContext({
+			id: 'attached-skill-instance',
+			env: {},
+			agentConfig: {
+				resolveModel: () => provider.getModel(),
+			},
+			createDefaultEnv: async () =>
+				createEnv({
+					files: {
+						'/repo/.action/skills/review/SKILL.md':
+							'---\nname: review\ndescription: Review workspace changes.\n---\nRead the attached checklist.',
+					},
+				}),
+		});
+		const harness = await ctx.initializeRootHarness(
+			defineAgent(() => ({ model: `${provider.getModel().provider}/${provider.getModel().id}` })),
+		);
+		const session = await harness.session();
+
+		const result = await session.prompt('Review the workspace.');
+
+		expect(modelToolResult).toMatchObject({
+			role: 'toolResult',
+			toolName: 'activate_skill',
+			content: [{ type: 'text', text: expect.stringContaining('Read the attached checklist.') }],
+			isError: false,
+		});
+		expect(modelToolResult).toMatchObject({
+			content: [{ text: expect.stringContaining('- Base directory: /repo/.action/skills/review') }],
+		});
+		expect(result.text).toBe('Attached skill loaded.');
+	});
+
+	it('prefers the repo-authored skill when .agents and .action define the same name', async () => {
+		const provider = createProvider();
+		let modelToolResult: unknown;
+		provider.setResponses([
+			() =>
+				fauxAssistantMessage(fauxToolCall('activate_skill', { name: 'review' }), {
+					stopReason: 'toolUse',
+				}),
+			(context) => {
+				modelToolResult = context.messages.at(-1);
+				return fauxAssistantMessage('Repo skill loaded.');
+			},
+		]);
+		const ctx = createFlueContext({
+			id: 'skill-precedence-instance',
+			env: {},
+			agentConfig: {
+				resolveModel: () => provider.getModel(),
+			},
+			createDefaultEnv: async () =>
+				createEnv({
+					files: {
+						'/repo/.action/skills/review/SKILL.md':
+							'---\nname: review\ndescription: Attached review skill.\n---\nRead the attached checklist.',
+						'/repo/.agents/skills/review/SKILL.md':
+							'---\nname: review\ndescription: Repo review skill.\n---\nRead the repo checklist.',
+					},
+				}),
+		});
+		const harness = await ctx.initializeRootHarness(
+			defineAgent(() => ({ model: `${provider.getModel().provider}/${provider.getModel().id}` })),
+		);
+		const session = await harness.session();
+
+		const result = await session.prompt('Review the workspace.');
+
+		expect(modelToolResult).toMatchObject({
+			role: 'toolResult',
+			toolName: 'activate_skill',
+			content: [{ type: 'text', text: expect.stringContaining('Read the repo checklist.') }],
+			isError: false,
+		});
+		expect(modelToolResult).toMatchObject({
+			content: [{ text: expect.stringContaining('- Base directory: /repo/.agents/skills/review') }],
+		});
+		expect(result.text).toBe('Repo skill loaded.');
+	});
+
 	it('skips a malformed workspace skill when another valid skill is discovered alongside it', async () => {
 		const provider = createProvider();
 		provider.setResponses([fauxAssistantMessage('Workspace review complete.')]);

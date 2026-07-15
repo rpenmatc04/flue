@@ -1,6 +1,7 @@
 /**
- * Context discovery: reads AGENTS.md and .agents/skills/ from a session's
- * working directory. Used at runtime by the session initialisation path.
+ * Context discovery: reads AGENTS.md and workspace skill roots
+ * (.action/skills/, .agents/skills/) from a session's working directory.
+ * Used at runtime by the session initialisation path.
  */
 import { parseSkillMarkdown } from './skill-frontmatter.ts';
 import type { SessionEnv, Skill } from './types.ts';
@@ -39,13 +40,27 @@ async function readAgentsMd(env: SessionEnv, basePath: string): Promise<string> 
 	return parts.join('\n\n');
 }
 
-/** Path to the skills directory under a given base path. */
+/**
+ * Workspace skill roots under a base path, scanned in ascending precedence
+ * order: platform-attached skills (`.action/skills`) first, then
+ * repo-authored skills (`.agents/skills`) so a repository's own skill wins
+ * a name collision.
+ */
+const LOCAL_SKILL_ROOTS = ['.action/skills', '.agents/skills'] as const;
+
+export function skillRootsIn(basePath: string): string[] {
+	const base = basePath.endsWith('/') ? basePath.slice(0, -1) : basePath;
+	return LOCAL_SKILL_ROOTS.map((root) => `${base}/${root}`);
+}
+
+/** Path to the repo-authored skills directory under a given base path. */
 export function skillsDirIn(basePath: string): string {
 	return basePath.endsWith('/') ? `${basePath}.agents/skills` : `${basePath}/.agents/skills`;
 }
 
 /**
- * Discover skills from `.agents/skills/<name>/SKILL.md` under basePath.
+ * Discover skills from `<root>/<name>/SKILL.md` for each workspace skill
+ * root under basePath.
  *
  * Skill bodies are intentionally not retained. Autonomous activation
  * rereads SKILL.md before injecting its instructions, while direct name
@@ -63,43 +78,44 @@ async function discoverLocalSkills(
 	env: SessionEnv,
 	basePath: string,
 ): Promise<Record<string, Skill>> {
-	const skillsDir = skillsDirIn(basePath);
-
-	if (!(await env.exists(skillsDir))) return {};
-
 	const skills: Record<string, Skill> = Object.create(null);
-	const entries = await env.readdir(skillsDir);
 
-	for (const entry of entries) {
-		const skillDir = `${skillsDir}/${entry}`;
+	for (const skillsDir of skillRootsIn(basePath)) {
+		if (!(await env.exists(skillsDir))) continue;
 
-		try {
-			const s = await env.stat(skillDir);
-			if (!s.isDirectory) continue;
-		} catch {
-			continue;
+		const entries = await env.readdir(skillsDir);
+
+		for (const entry of entries) {
+			const skillDir = `${skillsDir}/${entry}`;
+
+			try {
+				const s = await env.stat(skillDir);
+				if (!s.isDirectory) continue;
+			} catch {
+				continue;
+			}
+
+			const skillMdPath = `${skillDir}/SKILL.md`;
+			if (!(await env.exists(skillMdPath))) continue;
+
+			const content = await env.readFile(skillMdPath);
+			let parsed: ReturnType<typeof parseSkillMarkdown>;
+			try {
+				parsed = parseSkillMarkdown(content, { directoryName: entry, path: skillMdPath });
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				console.warn(`[flue] Skipping invalid workspace skill "${entry}": ${detail}`);
+				continue;
+			}
+			const workspaceSkill: WorkspaceSkill = {
+				__flueWorkspaceSkill: true,
+				name: parsed.name,
+				description: parsed.description,
+				directory: skillDir,
+				skillMdPath,
+			};
+			skills[parsed.name] = workspaceSkill;
 		}
-
-		const skillMdPath = `${skillDir}/SKILL.md`;
-		if (!(await env.exists(skillMdPath))) continue;
-
-		const content = await env.readFile(skillMdPath);
-		let parsed: ReturnType<typeof parseSkillMarkdown>;
-		try {
-			parsed = parseSkillMarkdown(content, { directoryName: entry, path: skillMdPath });
-		} catch (error) {
-			const detail = error instanceof Error ? error.message : String(error);
-			console.warn(`[flue] Skipping invalid workspace skill "${entry}": ${detail}`);
-			continue;
-		}
-		const workspaceSkill: WorkspaceSkill = {
-			__flueWorkspaceSkill: true,
-			name: parsed.name,
-			description: parsed.description,
-			directory: skillDir,
-			skillMdPath,
-		};
-		skills[parsed.name] = workspaceSkill;
 	}
 
 	return skills;

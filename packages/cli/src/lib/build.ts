@@ -32,7 +32,7 @@ export interface BuildResult {
  *
  * Build output lands in `options.output` (defaults to `<root>/dist`).
  *
- * AGENTS.md and workspace .agents/skills/ are discovered at runtime from session cwd.
+ * AGENTS.md and workspace skill roots (.action/skills/, .agents/skills/) are discovered at runtime from session cwd.
  * Statically imported SKILL.md directories are packaged through the shared Vite graph.
  */
 export async function build(options: BuildOptions): Promise<BuildResult> {
